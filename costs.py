@@ -1,32 +1,17 @@
-"""Segment cost models. Owner: Person 3.
+"""Segment costs: how badly does x[i:j] fit the idea of ONE steady segment?
 
-A cost model answers one question in O(1): "how bad is it to treat x[i:j] as ONE segment?"
-A low cost means the slice looks like a single steady regime; a high cost means it mixes
-two different regimes and should probably be cut.
+Low cost = the slice looks like a single regime. High cost = it mixes regimes and should be cut.
 
-Two models are provided (both follow the CostModel protocol in common.py):
+    sse        sum of squared distances from the slice mean. Finds changes in LEVEL (ECG rate).
+    gauss_var  length * ln(variance + eps). Finds changes in AMPLITUDE (EEG seizure).
 
-    SSE(i, j)      = sum over x[i:j] of (value - mean of the slice)^2
-                   = (S2[j] - S2[i]) - (S1[j] - S1[i])**2 / (j - i)        clamped at 0
-    GaussVar(i, j) = (j - i) * ln( SSE(i, j) / (j - i) + eps )
+Every cost takes O(1), using prefix sums of the centred signal and of its square:
+    S1[t] = x[0] + ... + x[t-1]          S2[t] = x[0]^2 + ... + x[t-1]^2
+    SSE(i, j) = (S2[j] - S2[i]) - (S1[j] - S1[i])^2 / (j - i)
 
-S1 and S2 are prefix sums of the (mean-centred) signal and of its square:
-    S1[t] = x[0] + ... + x[t-1],   S2[t] = x[0]^2 + ... + x[t-1]^2,   S1[0] = S2[0] = 0
-so any slice sum is one subtraction: sum(x[i:j]) = S1[j] - S1[i].
-
-* "sse" finds changes in the MEAN (the level jumps), e.g. an ECG heart-rate step.
-* "gauss_var" finds changes in the VARIANCE (the signal starts shaking harder),
-  e.g. an EEG seizure: still centred on zero, but much larger amplitude.
-  SSE / length is the slice variance; the log turns "variance" into the negative
-  Gaussian log-likelihood of the slice (up to constants), which is the standard
-  change-in-variance cost.
-
-eps (variance floor) for gauss_var
-----------------------------------
-A 1-sample slice has variance 0, and ln(0) = -inf. Even a tiny absolute eps would make
-very short slices extremely "cheap", so the DP would be rewarded for cutting off single
-samples. eps is therefore RELATIVE to the signal: eps = 1e-3 * var(x) (plus 1e-12 so a
-constant signal still works). Use min_len >= 5 with gauss_var for the same reason.
+eps keeps ln() finite when a slice has zero variance (a single sample, for example). It is
+relative to the variance of the whole signal, so very short slices do not look too cheap.
+Use min_len >= 5 with gauss_var for the same reason.
 
 Run ``python costs.py`` to check every cost against a direct numpy calculation.
 """
