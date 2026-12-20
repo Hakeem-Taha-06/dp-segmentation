@@ -1,102 +1,86 @@
-# plotting.py and gui.py: what the window shows, demo script and decisions
-
-Owner: Person 4. The code keeps short docstrings; the longer explanations live here.
-
-## 1. What it shows and how to run it
+# plotting.py and gui.py: how to use them and how to explain them
 
 ```
 python gui.py            opens the window
-python plotting.py       writes results/plot_demo.png (tiny8, K = 3) without opening a window
+python plotting.py       writes results/plot_demo.png without opening a window
 ```
 
-`python main.py --gui` will open the same window once `main.py` exists.
+## 1. The idea in three sentences
 
-| Part of the window | Content |
+- `plotting.py` draws. Each function draws one picture on the axes it is given.
+- `gui.py` listens. It reads the controls, calls `make_cost` and `segment`, then calls the drawing
+  functions.
+- No DP is computed in the GUI: it only shows what `segment()` returned.
+
+## 2. What is on the screen
+
+The signal is always on top. The tabs under it show one picture at a time. Sample j of the signal and
+column j of the table are on the same vertical line, so a cut can be followed straight down.
+
+| Part or tab | What it shows |
 | --- | --- |
-| Left | Signal (preset or file), noise and seed, K, cost, min_len, Run, Save figure |
-| Top plot | The signal, one coloured span per segment, the mean of each segment, found boundaries (red) and true boundaries (dashed black, presets only) |
-| Bottom plot | The dp table as a heatmap, with the backtracking path on top |
-| Under the plots | Previous, Next, Show all. The Left and Right arrow keys do the same as Previous and Next |
-| Text panel | Total cost, boundaries, segment table, backtracking steps, and the dp table as text when n <= 20 |
-| Status bar | Running time, downsampling notes, last error |
+| Signal | The cuts (crimson) and the true cuts (dashed). Inside each segment: its mean (sse) or mean ± 1 standard deviation (gauss_var) |
+| DP table | `dp[k][j]`, pale = cheap, dark = expensive, grey = impossible. The line or arrows are the backtracking path |
+| Why is dp[k][j] = ... | Under the table, once you point at a cell or press Next. `dp[k-1][i] + cost(i, j)` for every previous cut i. The lowest point is the value in the table |
+| All cuts in 3D | K = 3 only. Each point is one pair of cuts, the height is the total cost. The DP's answer is the lowest point |
+| Cost by K | Total cost for each K: the elbow |
+| Numbers | The same result as text |
 
-A preset fills in its suggested K, cost and min_len. You can change them before pressing Run.
-A new noise or seed value is used at the next Run.
+Crimson is always the DP, blue is always the user.
 
-## 2. Demo script (about 2 minutes)
+## 3. What you can do
 
-**Part 1: follow the algorithm by hand (about 1 minute).**
+- **Point at a table cell:** see why it has its value.
+- **Play (Space), Next, Previous (arrow keys):** fill the table, then follow the backtracking.
+- **Small arrows of the K box:** see another K at once.
+- **Beat the DP:** drag your own cuts, then reveal the optimum.
+- **More settings:** noise, seed, min_len, load a file, save the figure.
+- After typing a number, press Enter or Run.
 
-1. Choose "Tiny, 8 samples" and press Run. The signal is `[2, 2, 3, 8, 9, 8, 1, 2]`.
-2. "Each cell dp[k][j] is the cheapest way to cut the first j samples into k segments. The answer
-   is the bottom-right cell: 1.83." It is already outlined (step 0).
-3. Press Next. "The best last segment is x[6:8], so we jump to dp[2][6]." The same segment lights
-   up in the signal.
-4. Press Next. "The segment before it is x[3:6], so we jump to dp[1][3]."
-5. Press Next. "The first segment is x[0:3], and we reach dp[0][0]. Boundaries: 0, 3, 6, 8."
+## 4. Demo (about 2 minutes)
 
-**Part 2: the cost must match the signal (about 40 seconds).**
+1. **EEG: seizure, "Beat the DP".** Drag the two blue cuts, then press "Reveal the DP". "Nobody can
+   get a lower cost: the DP always finds the lowest."
+2. **3D surface** (it opens by itself). Turn it. "Every point is one way to cut. The DP finds the bottom of the valley
+   without trying every point."
+3. **Tiny, 8 samples, Next three times.** "The last segment is x[6:8], so go to dp[2][6]. Then
+   x[3:6], so go to dp[1][3]. Then x[0:3], and we are at dp[0][0]."
+4. **EEG: seizure, click sse.** The cuts jump from 401 and 599 to 526 and 531. "The seizure changes
+   the amplitude, not the mean, so sse cannot see it. Same DP, different cost."
 
-1. Choose "EEG: seizure" and press Run (gauss_var). The cuts are 401 and 599; the true ones are
-   400 and 600.
-2. Change the cost to sse and press Run. The cuts move to 526 and 531, inside the seizure.
-3. "The seizure changes the amplitude, not the mean. SSE only looks at the mean, so it misses it.
-   The DP is the same in both runs; only the cost changed."
+## 5. Questions you may get
 
-**Part 3: bad input (about 15 seconds).**
+- **How can K change without a new run?** Row k of the table does not depend on K. The
+  answer for K = k is already in `dp[k][n]`, so one run holds them all. The window always solves up to K = 6
+  when the signal is long enough; a larger K starts a new run.
+- **What does the 3D surface compute?** `cost(0, a) + cost(a, b) + cost(b, n)` on a grid of pairs
+  (a, b). The DP does not use it. It is only there to show that the DP's answer is the lowest point.
+- **Why only K = 3?** K = 3 has two cuts: two axes for the cuts and one for the cost. More cuts
+  would need more than three dimensions.
+- **Why is dragging smooth?** The fixed part of the picture is saved once, and only the moving part
+  is drawn again. This is called blitting.
+- **What happens on bad input?** `segment()` raises a `ValueError`. All errors go through one
+  function, `on_error`, which shows a dialog. The previous result stays on screen.
+- **Why does the colour scale stop before the maximum?** A few huge cells would make all the others
+  look the same, so it stops at the 95th percentile.
 
-1. Choose "Tiny, 8 samples", type 9 in K and press Run.
-2. The dialog says "K = 9 is larger than the signal length n = 8". Close it, set K back to 3 and
-   press Run: the window still works.
+## 6. Where to look in the code
 
-## 3. How the pictures map to the DP
+You do not need to know every line: most of `gui.py` is layout and colours. These carry the ideas:
 
-| Picture | In the algorithm |
+| Function | Idea |
 | --- | --- |
-| Heatmap cell in row k, column j | `dp[k][j]`. Darker means more expensive |
-| Light grey cell (∞) | Impossible: j samples cannot be cut into k segments of at least min_len |
-| Outlined cell at step 0 | `dp[K][n]`, the answer and the start of backtracking |
-| Arrow from (k, j) to (k-1, i) | `parent[k][j] = i`: the k-th segment is `x[i:j]` |
-| Thick coloured outlines and arrow | The current step. The colour is the colour of its segment in the top plot |
-| Thin black outlines and arrows | Steps already done |
-| Coloured spans in the top plot | The final segments |
+| `run` (gui.py) | Read the controls, `make_cost`, `segment`, show the result |
+| `result_for_k` (gui.py) | Read the answer for a smaller K from the same table |
+| `_draw_step` (gui.py) | One backtracking step: path, segment, reason |
+| `on_error` (gui.py) | Every error becomes a dialog |
+| `plot_candidates` (plotting.py) | The recurrence for one cell, drawn |
+| `landscape` (plotting.py) | Total cost for every pair of cuts |
 
-The two plots line up: the boundary line for b sits exactly above column j = b of the table. A
-boundary b separates samples b-1 and b, so its line is drawn at b - 0.5. In the tiny signals,
-boundary 3 is therefore the line between samples 2 and 3.
+## 7. Known limits
 
-## 4. Decisions and known limits
-
-| Decision | Why |
-| --- | --- |
-| The colour scale stops at the 95th percentile of the table | A few huge cells would make everything else look the same. The arrow tip on the colourbar shows that larger values exist. The numbers in the cells are always the true ones |
-| Numbers in the cells only when n <= 20 | They are not readable in longer tables |
-| In long tables the outlines are drawn wider than one cell | With n = 1000 a cell is about one pixel wide |
-| `plot_backtrack` accepts `step=-1` | It means "nothing traced yet", which is step 0 in the window |
-| Show all jumps to the last step | Same picture as pressing Next until the end |
-| K is limited to 20 in the window | More rows are not readable. `segment()` itself has no such limit |
-| `load_signal` and `downsample` are used when they exist | Until Person 1 finishes them, the window uses `numpy.loadtxt` with the same checks, and keeps every m-th sample. No change is needed here afterwards |
-| Files longer than 2000 samples are downsampled | Keeps the window responsive. The status bar says so |
-| All errors go through one function, `_on_error` | No button can crash the window. A failed Run leaves the previous result on screen |
-
-Known limits:
-
-- After downsampling, boundaries count downsampled samples, not samples of the original file.
-- Keeping every m-th sample can distort fast rhythms. A proper `downsample()` should filter first.
-- A file must have one column of numbers and no header line.
-- Noise and seed have no effect on the two tiny presets, because those are fixed arrays.
-- With n = 20 and large K, the numbers in the cells become very small. The text panel has the same table.
-- The warning for more than 3000 samples cannot appear at the moment, because presets have at
-  most 1000 samples and files are cut to 2000. It is there in case those limits change.
+- Files: one column of numbers, no header. Longer than 2000 samples: downsampled, and the boundaries
+  then count the downsampled samples.
+- The window accepts K up to 20. `segment()` has no such limit.
 - The window does not respond while the DP is running.
-- Tested on Windows only. The code uses nothing specific to Windows.
-
-## 5. Slide suggestions
-
-1. **"Following the table"**: screenshot of the window with tiny8 at step 2 of 3. Caption: "Each
-   arrow is one parent pointer. The highlighted cells and the highlighted segment are the same step."
-2. **"Same DP, different cost"**: two saved figures of the EEG seizure, gauss_var next to sse.
-   Caption: "gauss_var cuts at 401 and 599 (truth: 400 and 600). sse cuts at 526 and 531."
-
-Use the Save figure button to make these pictures (PNG, 200 dpi). For the first one, take a
-screenshot if the buttons and the text panel should be visible.
+- Tested on Windows only.
