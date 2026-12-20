@@ -1,19 +1,16 @@
-"""Experiments for the report. Owner: Person 3.
+"""Five experiments that measure how well the segmentation works.
 
-Writes CSV and PNG files to results/ for:
-  1. total cost vs K (elbow)                          -> e1_elbow.csv / .png
-  2. sse vs gauss_var boundary error                  -> e2_cost_models.csv / .png
-  3. boundary error vs noise level                    -> e3_noise.csv / .png
-  4. effect of min_len                                -> e4_min_len.csv / .png
-  5. runtime vs n (confirms O(n^2))                   -> e5_runtime.csv / .png
-plus results/summary.txt with one line of numbers per experiment.
+    e1  total cost vs K           where is the elbow?
+    e2  sse vs gauss_var          which cost finds the true cuts?
+    e3  boundary error vs noise   when does it break?
+    e4  effect of min_len         how short may a segment be?
+    e5  runtime vs n              is it really O(n^2)?
 
-Run all:       python experiments.py
-Run one:       python experiments.py e3
+Each one writes a CSV and a PNG to results/; running all of them also writes summary.txt.
+The test signals are generated here with KNOWN boundaries, so the error can be measured.
+The GUI uses the same signals as presets.
 
-The test signals live here (make_test_signal) so the experiments are fully controlled:
-we know the TRUE boundaries, so we can measure how far the DP's cuts are from them.
-The GUI reuses the same signals as its presets.
+Run all:  python experiments.py          Run one:  python experiments.py e3
 """
 from __future__ import annotations
 
@@ -219,14 +216,10 @@ def e3_noise(seeds: int = 10) -> str:
 # ----------------------------------------------------------------------------------------
 MIN_LENS = (1, 5, 10, 20, 50)
 
-# min_len does not decide WHETHER the seizure is found; it decides how SHORT a segment may be.
-# Scenarios (signal, K, cost):
-#   too_many_K : eeg_seizure with K = 6 although the truth has 3 segments. The 3 extra segments must go
-#                somewhere; with min_len = 1 they become junk 4-5 sample slivers.
-#   artifact   : eeg_with_artifact with K = 5. With a small min_len the DP can cut the 4-sample
-#                electrode spike out as its own segment (useful: it isolates the artifact).
-#   artifact_K3: eeg_with_artifact with K = 3 (the true number). The spike "steals" a cut whatever
-#                min_len is: a limitation for the report (fix: allow one more segment, not min_len).
+# min_len does not decide WHETHER the seizure is found, only how SHORT a segment may be.
+#   too_many_K   K = 6 when the truth is 3: where do the extra segments go?
+#   artifact     K = 5: can the DP isolate a 4-sample electrode spike?
+#   artifact_K3  K = 3: the spike steals a cut, whatever min_len is (a known limitation)
 E4_SCENARIOS = {
     "too_many_K": ("eeg_seizure", 6, "gauss_var"),
     "artifact": ("eeg_with_artifact", 5, "gauss_var"),
