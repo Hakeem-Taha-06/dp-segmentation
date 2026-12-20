@@ -1,6 +1,6 @@
 # costs.py and experiments.py: notes, decisions and results
 
-Owner: Person 3. These notes explain what Part 3 does, why each choice was made, what the experiments
+These notes explain what Part 3 does, why each choice was made, what the experiments
 found, what goes on the slides, and what the TA may ask.
 
 ---
@@ -168,7 +168,7 @@ Each block: the question, what was run, the result, and a ready paragraph for th
 ### E3: How much noise can it take? (`e3_noise.png`)
 
 - **Run:** noise ×0.5 … ×4, 10 seeds each, suggested cost per signal.
-- **Result:** EEG error ≤ 3.7 samples up to ×2, then 23.7 at ×3 and 180.6 at ×4. ECG ≤ 0.3 samples even at ×4.
+- **Result:** EEG error ≤ 3.7 samples up to ×2, then 23.7 at ×3 and 180.6 at ×4. ECG ≤ 0.35 samples even at ×4.
 - **Why EEG breaks:** at ×1 the background variance is 1 and the seizure's is 1 + 8 = 9 (a 9× jump). At ×4 the background is 16 and the seizure 16 + 8 = 24, only 1.5×, so the two regimes look almost alike. The ECG step (40 bpm) stays large compared with its noise.
 - **Report paragraph:** Accuracy degrades gracefully: the boundaries stay within a few samples until the noise variance approaches the seizure's own variance, after which the regimes are no longer statistically distinguishable and errors grow quickly. This matches the expectation that any segmentation is limited by the contrast between regimes, not by the search, which is exact.
 
@@ -177,16 +177,16 @@ Each block: the question, what was run, the result, and a ready paragraph for th
 `min_len` does not decide *whether* the seizure is found; it sets **the shortest segment allowed**.
 
 - **Too many segments (eeg_seizure, K = 6 while the truth is 3):** with min_len = 1 the 3 extra segments become junk slivers of 4–5 samples inside the seizure (cuts at 532, 537, 541). With min_len ≥ 20 the shortest segment is 97 samples and the seizure edges stay at 401 and 599.
-- **Artifact (eeg_with_artifact, K = 5):** with min_len = 1 or 5 the DP cuts the 4-sample electrode pop out exactly (150–154), which isolates the artifact. With larger min_len it cannot, and the artifact segment widens (e.g. 129–179 at min_len = 50).
-- **Limitation found (eeg_with_artifact, K = 3):** the spike "steals" one cut (boundaries [0, 150, 599, 1000]) for every min_len. min_len cannot fix this; allowing one more segment does.
+- **Artifact (eeg_with_artifact, K = 5):** with min_len = 1 the DP cuts the 4-sample electrode pop out exactly (150–154), which isolates the artifact. With min_len = 5 the piece must be one sample longer (149–154). With larger min_len it cannot, and the artifact segment widens (e.g. 129–179 at min_len = 50).
+- **Limitation found (eeg_with_artifact, K = 3):** the spike "steals" one cut (boundaries [0, 150, 599, 1000]) for every min_len. min_len cannot fix this; more segments do. The pop needs two cuts of its own, so K = 5 (two for the pop, two for the seizure) finds the seizure on all 5 seeds tried. K = 4 is not reliable: with min_len = 5 it still misses the seizure start on all 5 seeds, with min_len = 20 on 1 of 5.
 - **Report paragraph:** The minimum segment length encodes a physiological prior: a real state such as a seizure lasts longer than a few samples. It prevents meaningless slivers when K is larger than needed, but it also prevents isolating genuinely short events such as electrode artifacts, so its value is a trade-off that depends on what the user wants to detect. A strong artifact with too small a K is a failure mode that min_len cannot fix.
 
 ### E5: Is the runtime really O(K·n²)? (`e5_runtime.png`)
 
 - **Run:** K = 3, plain loop (vector path hidden, every `cost()` call counted) for n = 100…800; vectorized path for n up to 4000.
-- **Result:** slope of log(time) vs log(n) = **2.00**; slope of the call count = **2.00**. At n = 800 the engine made **639,201** cost calls. Vectorized n = 4000 takes about 0.2 s.
+- **Result:** slope of log(time) vs log(n) ≈ **2.0** (it is a measured time, so it changes a little: 1.99 to 2.06 in four runs, 1.88 in another); slope of the call count = **2.00**. At n = 800 the engine made **639,201** cost calls. Vectorized n = 4000 takes 0.2 to 0.6 s, depending on the computer.
 - **Exact count (good TA answer):** row k = 1 only tries i = 0 (n calls); each row k ≥ 2 tries (n−k+1)(n−k+2)/2. For n = 800, K = 3: 800 + 319,600 + 318,801 = **639,201**, i.e. about (K−1)·n²/2.
-- **Report paragraph:** Measured runtime grows with slope 2 on a log–log scale and the number of cost evaluations matches the predicted (K−1)n²/2 exactly, confirming the O(K·n²) analysis. Prefix sums are essential: without O(1) costs the method would be O(K·n³). Vectorizing the inner minimum does not change the complexity but removes Python overhead, making recordings of several thousand samples interactive.
+- **Report paragraph:** Measured runtime grows with slope 2 on a log–log scale and the number of cost evaluations closely matches the predicted (K−1)n²/2 (639,201 against 640,000 for n = 800, K = 3), confirming the O(K·n²) analysis. Prefix sums are essential: without O(1) costs the method would be O(K·n³). Vectorizing the inner minimum does not change the complexity but removes Python overhead, making recordings of several thousand samples interactive.
 
 ---
 
@@ -194,7 +194,7 @@ Each block: the question, what was run, the result, and a ready paragraph for th
 
 1. **"How do we measure a bad segment?"** The `[0,0,0,0, −5,5,−5,5]` picture: SSE sees no change, GaussVar does. Formulas of both costs in one line each. Box: "SSE → level changes (ECG rate). GaussVar → amplitude changes (EEG seizure)."
 2. **"O(1) cost with prefix sums"** The S1/S2 table for `[1,1,2,9,10,9]` and the SSE(0,3) = 0.667 calculation. Box: "built once in O(n); every cost is one subtraction, so the DP stays O(K n²)."
-3. **"Results"** E2 bar chart (EEG: 97.5 vs 1.1) + E1 elbow + E5 slope 2.00. One sentence under each.
+3. **"Results"** E2 bar chart (EEG: 97.5 vs 1.1) + E1 elbow + E5 slope of about 2. One sentence under each.
    (E3 and E4 go in the report; show them only if time allows.)
 
 ---
@@ -208,7 +208,7 @@ Each block: the question, what was run, the result, and a ready paragraph for th
 - **Why centre the signal?** It does not change any SSE but keeps the prefix sums small, so subtracting them loses fewer digits.
 - **How do you choose K?** The elbow in E1: cost vs K flattens after the true K, and one DP run gives every k.
 - **How do you know the cost code is right?** `python costs.py` compares 2000 random slices with direct numpy; Person 1's stress test compares the whole DP with brute force.
-- **Is it really O(K n²)?** E5: log–log slope 2.00 and an exact call count of 639,201 for n = 800, K = 3.
+- **Is it really O(K n²)?** E5: log–log slope of about 2 and an exact call count of 639,201 for n = 800, K = 3.
 - **Limitations?** K must be chosen; regimes are assumed steady inside; cost must match the type of change; a strong short artifact can steal a cut when K is too small.
 
 ---
