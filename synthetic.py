@@ -5,8 +5,8 @@ from common import segments_from_boundaries
 def make_synthetic(n, boundaries, regimes, noise, seed):
     """Build a signal from regimes (e.g. quiet baseline, high-amplitude burst as the "seizure").
 
-    Return (x, true_boundaries). Use a fixed seed.
-    TODO (Person 1)
+    regimes: one name per segment: "baseline" (0), "seizure" (big sine wave), "high" (3) or "low" (-2).
+    Return (x, true_boundaries). The same seed always gives the same signal.
     """
     if not isinstance(n, (int, np.integer)) or isinstance(n, bool) or n < 1:
         raise ValueError("n must be an integer >= 1")

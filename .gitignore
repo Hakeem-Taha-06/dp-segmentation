@@ -7,3 +7,4 @@ __pycache__/
 results/*.png
 results/*.csv
 !results/.gitkeep
+results/*.txt
