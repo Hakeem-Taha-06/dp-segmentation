@@ -128,7 +128,7 @@ def test_edge_cases() -> None:
     assert forced.boundaries == [0, 3, 6] and close(forced.total_cost, 128 / 3)
     check_result(x, 2, cost, 3, forced)
 
-    # The helpers of Person 1: loading, downsampling, synthetic signals.
+    # The helpers: loading, downsampling, synthetic signals.
     with tempfile.TemporaryDirectory() as folder:
         path = os.path.join(folder, "good.csv")
         with open(path, "w", encoding="utf-8") as f:

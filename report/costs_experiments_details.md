@@ -207,7 +207,7 @@ Each block: the question, what was run, the result, and a ready paragraph for th
 - **What is eps for?** A variance floor so a 1-sample slice (variance 0) does not give ln(0) = −∞; it is relative to the signal's variance so short slices are not unfairly cheap.
 - **Why centre the signal?** It does not change any SSE but keeps the prefix sums small, so subtracting them loses fewer digits.
 - **How do you choose K?** The elbow in E1: cost vs K flattens after the true K, and one DP run gives every k.
-- **How do you know the cost code is right?** `python costs.py` compares 2000 random slices with direct numpy; Person 1's stress test compares the whole DP with brute force.
+- **How do you know the cost code is right?** `python costs.py` compares 2000 random slices with direct numpy; the stress test in tests.py compares the whole DP with brute force.
 - **Is it really O(K n²)?** E5: log–log slope of about 2 and an exact call count of 639,201 for n = 800, K = 3.
 - **Limitations?** K must be chosen; regimes are assumed steady inside; cost must match the type of change; a strong short artifact can steal a cut when K is too small.
 
@@ -215,7 +215,7 @@ Each block: the question, what was run, the result, and a ready paragraph for th
 
 ## 9. Notes for the other people
 
-- **Person 1 (tests):** `make_cost(x, "sse")` is ready. Build it from the same `x` you segment. For brute force use the same cost object. `make_test_signal("tiny6")` and `"tiny8"` have hand-checked answers ([0, 3, 6] and [0, 3, 6, 8]).
-- **Person 2 (engine):** `cost_many` is implemented for both costs, so the vector path is always used.
-- **Person 4 (GUI):** presets = `SIGNAL_KINDS` + `SUGGESTED` + `make_test_signal` from `experiments.py`. Default `min_len` 5 for gauss_var.
-- **Person 5 (report):** every figure is in `results/`; the report paragraphs are in section 6. `results/*.png` and `*.csv` are git-ignored, so run `python experiments.py` before building the report, or copy the PNGs into `report/`.
+- **Tests (Fady):** `make_cost(x, "sse")` is ready. Build it from the same `x` you segment. For brute force use the same cost object. `make_test_signal("tiny6")` and `"tiny8"` have hand-checked answers ([0, 3, 6] and [0, 3, 6, 8]).
+- **DP engine (Hakeem):** `cost_many` is implemented for both costs, so the vector path is always used.
+- **GUI:** presets = `SIGNAL_KINDS` + `SUGGESTED` + `make_test_signal` from `experiments.py`. Default `min_len` 5 for gauss_var.
+- **Report:** every figure is in `results/`; the report paragraphs are in section 6. `results/*.png` and `*.csv` are git-ignored, so run `python experiments.py` before building the report, or copy the PNGs into `report/`.

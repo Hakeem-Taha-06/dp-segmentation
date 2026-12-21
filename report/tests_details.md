@@ -1,6 +1,6 @@
 # brute_force.py and tests.py: how we know the DP is correct
 
-These notes cover Person 1's part: the brute-force check, the tests, and the two helpers
+These notes cover the brute-force check, the tests, and the two helpers
 (`data_loader.py`, `synthetic.py`).
 
 ## 1. The idea in one sentence

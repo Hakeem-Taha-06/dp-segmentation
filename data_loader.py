@@ -1,4 +1,4 @@
-"""Signal loading. Owner: Person 1."""
+"""Signal loading: read a one-column CSV file, shorten long signals."""
 import warnings
 import numpy as np
 

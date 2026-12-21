@@ -1,6 +1,6 @@
 """Shared contract for the DP segmentation project.
 
-Owner: Person 2. Change this file only after telling all five people.
+Change this file only after telling the whole team.
 
 Conventions
 -----------
@@ -88,7 +88,7 @@ class SegmentationResult:
 
 @runtime_checkable
 class CostModel(Protocol):
-    """Implemented by costs.py (Person 3)."""
+    """Implemented by costs.py."""
 
     def cost(self, i: int, j: int) -> float:
         """Cost of x[i:j], with 0 <= i < j <= n, answered in O(1)."""

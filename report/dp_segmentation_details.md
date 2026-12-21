@@ -1,12 +1,12 @@
 # dp_segmenter.py: details, decisions and worked example
 
-Owner: Person 2. The code keeps short docstrings; everything longer lives here.
+The code keeps short docstrings; everything longer lives here.
 
 ## 1. Decisions taken
 
 | # | Question | Decision | Why |
 | --- | --- | --- | --- |
-| 1 | Inner loop | Scalar loop over `cost.cost(i, j)`, with an automatic fast path when the cost model also has `cost_many` (`VectorCostModel`) | Works with Person 3's first version and becomes faster if they add `cost_many`. Measured: n = 1000, K = 5 takes about 1.2 s scalar and 0.04 s vectorized |
+| 1 | Inner loop | Scalar loop over `cost.cost(i, j)`, with an automatic fast path when the cost model also has `cost_many` (`VectorCostModel`) | Works with the first version of costs.py and becomes faster if they add `cost_many`. Measured: n = 1000, K = 5 takes about 1.2 s scalar and 0.04 s vectorized |
 | 2 | Validation | `ValueError` for: empty or non-1-D signal, NaN or inf, non-numeric data, K or `min_len` not an integer, K < 1, `min_len` < 1, K > n, K * `min_len` > n. Lists are accepted and converted to a float array | Every failure has a clear message; matches the contract in `common.py` |
 | 3 | Ties | The smallest `i` wins (strict `<` in the loop, `np.argmin` in the vector path) | Deterministic. Tests compare total cost, not exact boundaries |
 | 4 | Printing | `format_trace(result)` and `format_table(result, max_n=20)` | The brief asks for the DP table and printed backtracking steps |
@@ -87,19 +87,19 @@ With K = 3 on the same signal the engine returns `[0, 2, 3, 6]` with total cost 
 
 ## 6. Notes for the other people
 
-Person 1 (tests):
+Tests (Fady):
 - Compare `total_cost` with the brute-force cost within about 1e-9. Do not require identical boundaries; equal-cost splits are common on synthetic data and constant signals.
 - Cases worth including: every row of the edge-case table above, plus the n = 6 example in section 4 with its exact boundaries `[0, 3, 6]`.
 
-Person 3 (costs):
+Costs (Yomna):
 - `cost(i, j)` is called with 0 <= i < j <= n only, and must return a finite float.
 - `cost_many(i, j)` receives an int array of ascending start points, all less than j, and returns a float array of the same length. If it is present the engine uses it automatically. Rounding differences between `cost` and `cost_many` can change which of two nearly equal splits wins, but not the total cost beyond rounding.
 
-Person 4 (GUI):
+GUI (Yomna):
 - `result.dp` has `inf` in cells that are impossible, so mask them in the heatmap.
 - `result.trace` is in backtracking order (k = K first). Step number s in the stepper is `trace[s]`.
 
-Person 5 (report and CLI):
+Report and command line (Yomna):
 - Time is O(K n^2) cost evaluations, space is O(K n) for `dp` and `parent` plus whatever the cost model stores (O(n) for prefix sums).
 - Correctness argument: see section 2, last sentence; the cut-and-paste argument is in the plan doc.
 - `format_table` refuses n > 20 by default; pass a larger `max_n` only for a quick look.

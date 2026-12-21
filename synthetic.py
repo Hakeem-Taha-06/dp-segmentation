@@ -1,4 +1,4 @@
-"""Synthetic signals with known boundaries. Owner: Person 1."""
+"""Synthetic signals with known boundaries."""
 import numpy as np
 from common import segments_from_boundaries
 

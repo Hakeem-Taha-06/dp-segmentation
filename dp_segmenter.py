@@ -1,4 +1,4 @@
-"""DP engine for optimal segmentation. Owner: Person 2.
+"""DP engine for optimal segmentation.
 
 Splits a signal x[0..n-1] into exactly K consecutive segments that minimise the
 total segment cost.
