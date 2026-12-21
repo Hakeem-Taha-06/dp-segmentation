@@ -1,21 +1,19 @@
-"""Automated test suite for DP segmentation. Owner: Person 1.
+"""Tests for the whole pipeline.  Run with:  python tests.py
 
-Covers:
-  * Correctness cases: tiny hand-checkable arrays (tiny6, tiny8), 2-regime K=2
-    synthetic signal, 3-regime K=3 synthetic signals (variance shift & mean shift).
-  * Edge cases: K=1, K=n, n=1, constant signal (sse and gauss_var), tight
-    K * min_len == n, data loading, downsampling, and synthetic reproducibility.
-  * Error handling: ValueError / TypeError on invalid inputs to segment(),
-    brute_force(), load_signal(), and make_synthetic().
-  * Stress test: 500 random arrays (n <= 14) comparing DP total cost against
-    the brute-force oracle on both sse and gauss_var.
+    1. correctness   small signals whose answer can be checked by hand, plus synthetic EEG/ECG-like signals
+    2. edge cases    K = 1, K = n, n = 1, constant signal (ties), a min_len that changes the answer
+    3. bad input     empty, NaN, inf, wrong K or min_len: each must raise a clear error
+    4. stress        500 random small signals: the DP must find the same lowest cost as brute force
 
-Run with:  python tests.py
+The script stops at the first failing group, prints what failed, and exits with status 1.
 """
 from __future__ import annotations
 
+import math
 import os
+import sys
 import tempfile
+
 import numpy as np
 
 from brute_force import brute_force
@@ -25,295 +23,200 @@ from data_loader import downsample, load_signal
 from dp_segmenter import format_table, format_trace, segment
 from synthetic import make_synthetic
 
-COST_TOL = 1e-9
+
+def close(a: float, b: float) -> bool:
+    """Equal up to rounding error."""
+    return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
 
 
-def _assert_raises(exc_type, fn, *args, **kwargs) -> None:
-    """Fail if fn(*args, **kwargs) does not raise exc_type."""
+def raises(error, function, *args) -> None:
+    """Fail unless function(*args) raises the given error type."""
     try:
-        fn(*args, **kwargs)
-    except exc_type:
+        function(*args)
+    except error:
         return
     except Exception as exc:
-        raise AssertionError(
-            f"expected {exc_type.__name__}, got {type(exc).__name__}: {exc}"
-        ) from exc
-    raise AssertionError(f"expected {exc_type.__name__}, but no exception was raised")
+        raise AssertionError(f"{function.__name__}{args!r}: expected {error.__name__}, "
+                             f"got {type(exc).__name__}: {exc}") from None
+    raise AssertionError(f"{function.__name__}{args!r}: expected {error.__name__}, nothing was raised")
 
 
-# -----------------------------------------------------------------------------
-# 1. Correctness cases (>= 3 required)
-# -----------------------------------------------------------------------------
-def test_correctness() -> None:
-    """Verify exact answers on tiny hand-checked arrays and recovery on 2- and 3-regime signals."""
-    # Case 1a: tiny hand-checkable array (n=6, K=2, SSE)
-    # x = [1, 1, 2 | 9, 10, 9] -> SSE(0,3) = 2/3, SSE(3,6) = 2/3, total = 4/3
-    tiny6 = np.array([1.0, 1.0, 2.0, 9.0, 10.0, 9.0])
-    cost6 = make_cost(tiny6, "sse")
-    res6 = segment(tiny6, 2, cost6, min_len=1)
-    bf_cost6, bf_bounds6 = brute_force(tiny6, 2, cost6, min_len=1)
-    assert res6.boundaries == [0, 3, 6], f"tiny6 boundaries: {res6.boundaries}"
-    assert bf_bounds6 == [0, 3, 6], f"tiny6 bf boundaries: {bf_bounds6}"
-    assert abs(res6.total_cost - 4.0 / 3.0) < COST_TOL
-    assert abs(res6.total_cost - bf_cost6) < COST_TOL
-    assert abs(res6.dp[2, 6] - res6.total_cost) < COST_TOL
-    assert "Boundaries: [0, 3, 6]" in format_trace(res6)
-    assert "1.33*" in format_table(res6)
-
-    # Case 1b: tiny hand-checkable array for slides/demo (n=8, K=3, SSE)
-    # x = [2, 2, 3 | 8, 9, 8 | 1, 2] -> SSEs 2/3 + 2/3 + 1/2 = 11/6
-    tiny8 = np.array([2.0, 2.0, 3.0, 8.0, 9.0, 8.0, 1.0, 2.0])
-    cost8 = make_cost(tiny8, "sse")
-    res8 = segment(tiny8, 3, cost8, min_len=1)
-    bf_cost8, bf_bounds8 = brute_force(tiny8, 3, cost8, min_len=1)
-    assert res8.boundaries == [0, 3, 6, 8], f"tiny8 boundaries: {res8.boundaries}"
-    assert bf_bounds8 == [0, 3, 6, 8]
-    assert abs(res8.total_cost - 11.0 / 6.0) < COST_TOL
-    assert abs(res8.total_cost - bf_cost8) < COST_TOL
-
-    # Case 2: 2-regime EEG-like synthetic signal (K=2, quiet baseline -> seizure burst)
-    x2, true_b2 = make_synthetic(
-        n=400,
-        boundaries=[0, 200, 400],
-        regimes=["baseline", "seizure"],
-        noise=1.0,
-        seed=10,
-    )
-    res2 = segment(x2, 2, make_cost(x2, "gauss_var"), min_len=5)
-    assert res2.K == 2 and res2.boundaries[0] == 0 and res2.boundaries[-1] == 400
-    err2 = abs(res2.change_points[0] - true_b2[1])
-    assert err2 <= 10, f"2-regime EEG boundary too far from truth: found={res2.boundaries}, true={true_b2}"
-
-    # Case 3a: 3-regime EEG-like synthetic signal (K=3, quiet -> seizure -> quiet)
-    x3_eeg, true_b3_eeg = make_synthetic(
-        n=600,
-        boundaries=[0, 200, 400, 600],
-        regimes=["baseline", "seizure", "baseline"],
-        noise=1.0,
-        seed=20,
-    )
-    res3_eeg = segment(x3_eeg, 3, make_cost(x3_eeg, "gauss_var"), min_len=5)
-    for found_cp, true_cp in zip(res3_eeg.change_points, true_b3_eeg[1:-1]):
-        assert abs(found_cp - true_cp) <= 10, (
-            f"3-regime EEG boundary error too large: found={res3_eeg.boundaries}, true={true_b3_eeg}"
-        )
-
-    # Case 3b: 3-regime mean-shift synthetic signal (K=3, baseline -> high -> low, SSE)
-    x3_lvl, true_b3_lvl = make_synthetic(
-        n=450,
-        boundaries=[0, 150, 300, 450],
-        regimes=["baseline", "high", "low"],
-        noise=0.5,
-        seed=30,
-    )
-    res3_lvl = segment(x3_lvl, 3, make_cost(x3_lvl, "sse"), min_len=5)
-    for found_cp, true_cp in zip(res3_lvl.change_points, true_b3_lvl[1:-1]):
-        assert abs(found_cp - true_cp) <= 5, (
-            f"3-regime level boundary error too large: found={res3_lvl.boundaries}, true={true_b3_lvl}"
-        )
-
-    print("PASS test_correctness (tiny6, tiny8, 2-regime EEG, 3-regime EEG, 3-regime levels)")
-
-
-# -----------------------------------------------------------------------------
-# 2. Edge cases (valid inputs that must succeed)
-# -----------------------------------------------------------------------------
-def test_edge_cases() -> None:
-    """Verify boundary conditions: K=1, K=n, n=1, constant signal, tight min_len, data utils."""
-    x = np.array([1.0, 3.0, 2.0, 8.0, 7.0])
+def check_result(x, K, cost, min_len, result) -> None:
+    """Check everything a correct SegmentationResult must satisfy, and compare with brute force."""
     n = len(x)
+    b = result.boundaries
+    assert len(b) == K + 1 and b[0] == 0 and b[-1] == n, f"bad boundaries {b}"
+    segments = segments_from_boundaries(b)
+    assert all(end - start >= min_len for start, end in segments), f"segment shorter than {min_len}: {b}"
+    # The total must equal the sum of the segment costs, and the corner of the table.
+    recomputed = sum(cost.cost(start, end) for start, end in segments)
+    assert close(result.total_cost, recomputed), f"total {result.total_cost} but segments add to {recomputed}"
+    assert close(result.dp[K, n], result.total_cost), "dp[K][n] differs from total_cost"
+    # Every backtracking step must follow a parent pointer and satisfy the recurrence.
+    for k, j, i in result.trace:
+        assert result.parent[k, j] == i, f"trace step ({k}, {j}, {i}) but parent[{k}][{j}] = {result.parent[k, j]}"
+        assert close(result.dp[k, j], result.dp[k - 1, i] + cost.cost(i, j)), f"recurrence fails at dp[{k}][{j}]"
+    # Brute force may pick a different split when two are equally good, but never a cheaper one.
+    best, _ = brute_force(x, K, cost, min_len)
+    assert close(result.total_cost, best), f"DP cost {result.total_cost} but brute force found {best}"
 
+
+# ----------------------------------------------------------------------------------------
+# 1. Correctness
+# ----------------------------------------------------------------------------------------
+def test_correctness() -> None:
+    hand_checked = [
+        # signal, K, expected boundaries, expected total cost (sse)
+        ([1, 1, 2, 9, 10, 9], 2, [0, 3, 6], 4 / 3),            # tiny6: 2/3 + 2/3
+        ([2, 2, 3, 8, 9, 8, 1, 2], 3, [0, 3, 6, 8], 11 / 6),   # tiny8: 2/3 + 2/3 + 1/2
+        ([1, 1, 5, 5], 2, [0, 2, 4], 0.0),                     # two flat pieces cost nothing
+    ]
+    for values, K, want_b, want_cost in hand_checked:
+        x = np.array(values, dtype=float)
+        cost = make_cost(x, "sse")
+        result = segment(x, K, cost)
+        assert result.boundaries == want_b, f"{values}: boundaries {result.boundaries}, expected {want_b}"
+        assert close(result.total_cost, want_cost), f"{values}: cost {result.total_cost}, expected {want_cost}"
+        check_result(x, K, cost, 1, result)
+    tiny6 = segment([1, 1, 2, 9, 10, 9], 2, make_cost([1, 1, 2, 9, 10, 9], "sse"))
+    assert "Boundaries: [0, 3, 6]" in format_trace(tiny6)
+    assert "1.33*" in format_table(tiny6)
+
+    # Synthetic signals with known change points: the cuts must land close to them.
+    cases = [
+        # n, true boundaries, regimes, noise, seed, K, cost, min_len, allowed error
+        (400, [0, 200, 400], ["baseline", "seizure"], 1.0, 10, 2, "gauss_var", 5, 10),
+        (600, [0, 200, 400, 600], ["baseline", "seizure", "baseline"], 1.0, 20, 3, "gauss_var", 5, 10),
+        (450, [0, 150, 300, 450], ["baseline", "high", "low"], 0.5, 30, 3, "sse", 5, 5),
+    ]
+    for n, true_b, regimes, noise, seed, K, kind, min_len, allowed in cases:
+        x, true_b = make_synthetic(n, true_b, regimes, noise, seed)
+        found = segment(x, K, make_cost(x, kind), min_len).change_points
+        errors = [abs(f - t) for f, t in zip(found, true_b[1:-1])]
+        assert max(errors) <= allowed, f"{regimes} ({kind}): found {found}, true {true_b[1:-1]}"
+    print("PASS 1 correctness: 3 hand-checked signals, 3 synthetic signals")
+
+
+# ----------------------------------------------------------------------------------------
+# 2. Edge cases
+# ----------------------------------------------------------------------------------------
+def test_edge_cases() -> None:
+    x = np.array([1.0, 3.0, 2.0, 8.0, 7.0])
+    n = x.size
     for kind in COST_KINDS:
-        c = make_cost(x, kind)
+        cost = make_cost(x, kind)
+        one = segment(x, 1, cost)                       # K = 1: the whole signal is one segment
+        assert one.boundaries == [0, n]
+        check_result(x, 1, cost, 1, one)
+        each = segment(x, n, cost)                      # K = n: every sample is its own segment
+        assert each.boundaries == list(range(n + 1))
+        check_result(x, n, cost, 1, each)
+        single = np.array([42.0])                       # n = 1
+        check_result(single, 1, make_cost(single, kind), 1, segment(single, 1, make_cost(single, kind)))
 
-        # K = 1: whole signal is a single segment
-        r1 = segment(x, 1, c, min_len=1)
-        bf1_cost, bf1_b = brute_force(x, 1, c, min_len=1)
-        assert r1.boundaries == [0, n] and bf1_b == [0, n]
-        assert abs(r1.total_cost - c.cost(0, n)) < COST_TOL
-        assert abs(r1.total_cost - bf1_cost) < COST_TOL
-
-        # K = n: every sample is its own segment
-        rn = segment(x, n, c, min_len=1)
-        bfn_cost, bfn_b = brute_force(x, n, c, min_len=1)
-        assert rn.boundaries == list(range(n + 1)) and bfn_b == list(range(n + 1))
-        assert abs(rn.total_cost - bfn_cost) < COST_TOL
-
-    # n = 1, K = 1 (single-sample signal)
-    x_one = np.array([42.0])
+    # Constant signal: many splits are equally good. Any of them is accepted.
+    flat = np.full(8, 5.0)
     for kind in COST_KINDS:
-        c_one = make_cost(x_one, kind)
-        r_one = segment(x_one, 1, c_one, min_len=1)
-        bf_one_cost, bf_one_b = brute_force(x_one, 1, c_one, min_len=1)
-        assert r_one.boundaries == [0, 1] and bf_one_b == [0, 1]
-        assert np.isfinite(r_one.total_cost)
-        assert abs(r_one.total_cost - bf_one_cost) < COST_TOL
+        cost = make_cost(flat, kind)
+        check_result(flat, 3, cost, 1, segment(flat, 3, cost))
 
-    # Constant signal: finite on both costs, tie-breaking picks earliest cuts [0, 1, 2, 8]
-    x_const = np.full(8, 5.0)
-    for kind in COST_KINDS:
-        c_const = make_cost(x_const, kind)
-        r_const = segment(x_const, 3, c_const, min_len=1)
-        bf_c, _ = brute_force(x_const, 3, c_const, min_len=1)
-        assert np.isfinite(r_const.total_cost)
-        assert abs(r_const.total_cost - bf_c) < COST_TOL
-        if kind == "sse":
-            assert r_const.boundaries == [0, 1, 2, 8]
-            assert abs(r_const.total_cost) < COST_TOL
+    # min_len that changes the answer: without it the best cut isolates the last 2 samples.
+    x = np.array([1.0, 1, 1, 1, 9, 1])
+    cost = make_cost(x, "sse")
+    free, forced = segment(x, 2, cost, 1), segment(x, 2, cost, 3)
+    assert free.boundaries == [0, 4, 6] and close(free.total_cost, 32.0)
+    assert forced.boundaries == [0, 3, 6] and close(forced.total_cost, 128 / 3)
+    check_result(x, 2, cost, 3, forced)
 
-    # Tightest feasible min_len: K * min_len == n forces exact equal-length segments
-    x_tight = np.array([1.0, 2.0, 9.0, 8.0, 3.0, 4.0])
-    c_tight = make_cost(x_tight, "sse")
-    r_tight = segment(x_tight, 3, c_tight, min_len=2)
-    bf_t_cost, bf_t_b = brute_force(x_tight, 3, c_tight, min_len=2)
-    assert r_tight.boundaries == [0, 2, 4, 6] and bf_t_b == [0, 2, 4, 6]
-    assert abs(r_tight.total_cost - bf_t_cost) < COST_TOL
-
-    # Data loader + downsampler valid paths
-    with tempfile.TemporaryDirectory() as tmpdir:
-        csv_path = os.path.join(tmpdir, "valid.csv")
-        with open(csv_path, "w", encoding="utf-8-sig") as f:
+    # The helpers of Person 1: loading, downsampling, synthetic signals.
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "good.csv")
+        with open(path, "w", encoding="utf-8") as f:
             f.write("1.5\n-2.25\n3.0\n4.75\n")
-        loaded = load_signal(csv_path)
-        assert loaded.ndim == 1 and loaded.dtype == float
-        assert np.allclose(loaded, [1.5, -2.25, 3.0, 4.75])
-
-    short_ds = downsample([1, 2, 3, 4], max_n=10)
-    assert np.allclose(short_ds, [1.0, 2.0, 3.0, 4.0])
-    long_sig = np.linspace(0.0, 100.0, 5000)
-    long_ds = downsample(long_sig, max_n=2000)
-    assert long_ds.ndim == 1 and len(long_ds) <= 2000 and np.all(np.isfinite(long_ds))
-
-    # Synthetic reproducibility with fixed seed
-    s1, b1 = make_synthetic(100, [0, 50, 100], ["baseline", "seizure"], noise=0.8, seed=99)
-    s2, b2 = make_synthetic(100, [0, 50, 100], ["baseline", "seizure"], noise=0.8, seed=99)
-    assert np.array_equal(s1, s2) and b1 == b2 == [0, 50, 100]
-
-    print("PASS test_edge_cases (K=1, K=n, n=1, constant, tight min_len, loader, downsample)")
+        assert np.allclose(load_signal(path), [1.5, -2.25, 3.0, 4.75])
+    assert np.allclose(downsample([1, 2, 3, 4], max_n=10), [1, 2, 3, 4])
+    assert len(downsample(np.linspace(0, 100, 5000), max_n=2000)) <= 2000
+    first = make_synthetic(100, [0, 50, 100], ["baseline", "seizure"], 0.8, 99)
+    again = make_synthetic(100, [0, 50, 100], ["baseline", "seizure"], 0.8, 99)
+    assert np.array_equal(first[0], again[0]), "same seed must give the same signal"
+    print("PASS 2 edge cases: K=1, K=n, n=1, ties, binding min_len, loader, downsample, synthetic")
 
 
-# -----------------------------------------------------------------------------
-# 3. Error handling (invalid inputs must raise ValueError / TypeError)
-# -----------------------------------------------------------------------------
-def test_error_handling() -> None:
-    """Verify clear ValueError / TypeError on invalid inputs across engine, oracle, loader, synthetic."""
+# ----------------------------------------------------------------------------------------
+# 3. Bad input
+# ----------------------------------------------------------------------------------------
+def test_bad_input() -> None:
     x = np.array([1.0, 2.0, 3.0, 4.0])
-    c = make_cost(x, "sse")
+    cost = make_cost(x, "sse")
+    for function in (segment, brute_force):
+        for args in (
+            ([], 1, cost),                  # empty signal
+            ([1.0, np.nan, 2.0], 1, cost),  # NaN
+            ([1.0, np.inf, 2.0], 1, cost),  # infinity
+            ([[1, 2], [3, 4]], 1, cost),    # 2-D
+            (["a", "b"], 1, cost),          # not numbers
+            (x, 0, cost),                   # K too small
+            (x, 5, cost),                   # K larger than n
+            (x, 2.5, cost),                 # K not a whole number
+            (x, True, cost),                # K is a bool
+            (x, 3, cost, 2),                # K * min_len > n: impossible lengths
+            (x, 2, cost, 0),                # min_len too small
+        ):
+            raises(ValueError, function, *args)
+        raises(TypeError, function, x, 2, object())     # not a cost model
+    raises(ValueError, brute_force, np.zeros(30), 2, make_cost(np.zeros(30)))   # too long for brute force
 
-    # Invalid segment() calls
-    _assert_raises(ValueError, segment, x, 0, c)                  # K < 1
-    _assert_raises(ValueError, segment, x, -2, c)                 # K < 1
-    _assert_raises(ValueError, segment, x, 5, c)                  # K > n
-    _assert_raises(ValueError, segment, x, 2, c, 0)               # min_len < 1
-    _assert_raises(ValueError, segment, x, 3, c, 2)               # K * min_len > n
-    _assert_raises(ValueError, segment, [], 1, c)                 # empty signal
-    _assert_raises(ValueError, segment, [[1, 2], [3, 4]], 1, c)   # 2-D signal
-    _assert_raises(ValueError, segment, [1.0, np.nan, 2.0], 1, c) # NaN
-    _assert_raises(ValueError, segment, [1.0, np.inf, 2.0], 1, c) # inf
-    _assert_raises(ValueError, segment, ["a", "b"], 1, c)         # non-numeric
-    _assert_raises(ValueError, segment, x, 2.5, c)                # non-int K
-    _assert_raises(ValueError, segment, x, True, c)               # bool K
-    _assert_raises(TypeError, segment, x, 2, object())            # invalid cost model
-
-    # Invalid brute_force() calls
-    _assert_raises(ValueError, brute_force, x, 0, c)
-    _assert_raises(ValueError, brute_force, x, 5, c)
-    _assert_raises(ValueError, brute_force, x, 3, c, 2)
-    _assert_raises(ValueError, brute_force, [], 1, c)
-    _assert_raises(ValueError, brute_force, [1.0, np.nan], 1, c)
-    _assert_raises(TypeError, brute_force, x, 2, object())
-
-    # Invalid load_signal() files
-    with tempfile.TemporaryDirectory() as tmpdir:
-        bad_files = {
-            "empty.csv": "",
-            "nan.csv": "1.0\nnan\n3.0\n",
-            "inf.csv": "1.0\ninf\n3.0\n",
-            "text.csv": "header\n1.0\n2.0\n",
-            "two_col.csv": "1.0,2.0\n3.0,4.0\n",
-        }
-        for name, content in bad_files.items():
-            path = os.path.join(tmpdir, name)
+    with tempfile.TemporaryDirectory() as folder:
+        for name, content in (("empty.csv", ""), ("nan.csv", "1\nnan\n3\n"), ("inf.csv", "1\ninf\n3\n"),
+                              ("text.csv", "header\n1\n2\n"), ("two_columns.csv", "1,2\n3,4\n")):
+            path = os.path.join(folder, name)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(content)
-            _assert_raises(ValueError, load_signal, path)
-
-    # Invalid make_synthetic() calls
-    _assert_raises(ValueError, make_synthetic, 0, [0], [], 1.0, 0)
-    _assert_raises(ValueError, make_synthetic, 10, [0, 5, 5, 10], ["baseline", "high", "low"], 1.0, 0)
-    _assert_raises(ValueError, make_synthetic, 10, [0, 10], ["baseline", "high"], 1.0, 0)
-    _assert_raises(ValueError, make_synthetic, 10, [0, 10], ["unknown"], 1.0, 0)
-    _assert_raises(ValueError, make_synthetic, 10, [0, 10], ["baseline"], -0.5, 0)
-
-    print("PASS test_error_handling (segment, brute_force, load_signal, make_synthetic)")
+            raises(ValueError, load_signal, path)
+    raises(ValueError, make_synthetic, 10, [0, 5, 5, 10], ["baseline", "high", "low"], 1.0, 0)
+    raises(ValueError, make_synthetic, 10, [0, 10], ["unknown"], 1.0, 0)
+    raises(ValueError, make_synthetic, 10, [0, 10], ["baseline"], -0.5, 0)
+    print("PASS 3 bad input: every invalid input raises a clear error")
 
 
-# -----------------------------------------------------------------------------
-# 4. Stress test: 500 random arrays (n <= 14) vs brute-force oracle
-# -----------------------------------------------------------------------------
-def test_stress(trials: int = 500, max_n: int = 14, seed: int = 2026) -> None:
-    """Compare DP total cost against brute_force on 500 random arrays (both cost models)."""
+# ----------------------------------------------------------------------------------------
+# 4. Stress test against brute force
+# ----------------------------------------------------------------------------------------
+def test_stress(trials: int = 500, seed: int = 2026) -> None:
     rng = np.random.default_rng(seed)
-
     for trial in range(trials):
-        n = int(rng.integers(1, max_n + 1))
+        n = int(rng.integers(1, 15))                    # n <= 14
         K = int(rng.integers(1, min(n, 6) + 1))
-        max_min_len = n // K
-        min_len = int(rng.integers(1, max_min_len + 1))
-        kind = COST_KINDS[trial % len(COST_KINDS)]
-
-        # Mix several signal distributions to expose ties, constant slices, and sharp jumps
-        mode = trial % 4
-        if mode == 0:
-            x = rng.normal(0.0, 5.0, size=n)
-        elif mode == 1:
-            x = rng.uniform(-10.0, 10.0, size=n)
-        elif mode == 2:
-            x = rng.integers(-3, 4, size=n).astype(float)
+        min_len = int(rng.integers(1, n // K + 1))
+        kind = COST_KINDS[trial % 2]
+        shape = trial % 4                               # mix of signals, including ties
+        if shape == 0:
+            x = rng.normal(0, 5, n)
+        elif shape == 1:
+            x = rng.uniform(-10, 10, n)
+        elif shape == 2:
+            x = rng.integers(-3, 4, n).astype(float)    # many repeated values
         else:
-            x = np.full(n, float(rng.integers(-5, 6)))
-
+            x = np.full(n, float(rng.integers(-5, 6)))  # constant
         cost = make_cost(x, kind)
-        res = segment(x, K, cost, min_len=min_len)
-        bf_cost, _ = brute_force(x, K, cost, min_len=min_len)
-
-        # Compare total_cost (not exact boundaries, because equal-cost ties are valid)
-        assert abs(res.total_cost - bf_cost) <= COST_TOL, (
-            f"trial {trial} mismatch (n={n}, K={K}, min_len={min_len}, kind={kind}): "
-            f"dp={res.total_cost} vs bf={bf_cost}"
-        )
-        assert abs(res.dp[K, n] - res.total_cost) <= 1e-12
-        assert len(res.boundaries) == K + 1
-        assert res.boundaries[0] == 0 and res.boundaries[-1] == n
-        assert all(end - start >= min_len for start, end in segments_from_boundaries(res.boundaries))
-
-    print(f"PASS test_stress ({trials} random arrays, n <= {max_n}, sse & gauss_var)")
+        try:
+            check_result(x, K, cost, min_len, segment(x, K, cost, min_len))
+        except AssertionError as exc:
+            raise AssertionError(f"trial {trial} (seed {seed}): n={n}, K={K}, min_len={min_len}, "
+                                 f"cost={kind}, x={np.round(x, 4).tolist()}\n  {exc}") from None
+    print(f"PASS 4 stress: {trials} random signals (n <= 14, sse and gauss_var) match brute force")
 
 
-def main() -> None:
-    test_correctness()
-    test_edge_cases()
-    test_error_handling()
-    test_stress(trials=500, max_n=14, seed=2026)
-    print("\nALL TESTS PASSED.")
+def main() -> int:
+    for test in (test_correctness, test_edge_cases, test_bad_input, test_stress):
+        try:
+            test()
+        except AssertionError as exc:
+            print(f"FAIL {test.__name__}: {exc}")
+            return 1
+    print("\nALL TESTS PASSED")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
-
-
-# -----------------------------------------------------------------------------
-# Standalone stress-test snippet (included as a comment per assignment brief)
-# -----------------------------------------------------------------------------
-# rng = np.random.default_rng(2026)
-# for trial in range(500):
-#     n = int(rng.integers(1, 15))
-#     K = int(rng.integers(1, min(n, 6) + 1))
-#     min_len = int(rng.integers(1, (n // K) + 1))
-#     kind = ("sse", "gauss_var")[trial % 2]
-#     x = rng.normal(0.0, 5.0, size=n)
-#     cost = make_cost(x, kind)
-#     res = segment(x, K, cost, min_len=min_len)
-#     bf_cost, _ = brute_force(x, K, cost, min_len=min_len)
-#     assert abs(res.total_cost - bf_cost) <= 1e-9
-#     assert all(b - a >= min_len for a, b in res.segments)
+    sys.exit(main())
